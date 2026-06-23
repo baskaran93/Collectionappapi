@@ -1,0 +1,180 @@
+from sqlalchemy.orm import Session
+import models
+import schemas
+from typing import List
+from decimal import Decimal
+
+# Authentication
+def get_user_by_username(db: Session, username: str):
+    return db.query(models.Login).filter(models.Login.Username == username).first()
+
+# Party Management
+def get_parties(db: Session, skip: int = 0, limit: int = 100) -> List[models.PartyDetails]:
+    return db.query(models.PartyDetails).order_by(models.PartyDetails.Id).offset(skip).limit(limit).all()
+
+def get_party(db: Session, party_id: int):
+    return db.query(models.PartyDetails).filter(models.PartyDetails.Id == party_id).first()
+
+def create_party(db: Session, party: schemas.PartyCreate):
+    db_party = models.PartyDetails(**party.model_dump())
+    db.add(db_party)
+    db.commit()
+    db.refresh(db_party)
+    return db_party
+
+def update_party(db: Session, party_id: int, party: schemas.PartyCreate):
+    db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == party_id).first()
+    if db_party:
+        for key, value in party.model_dump(exclude_unset=True).items():
+            setattr(db_party, key, value)
+        db.commit()
+        db.refresh(db_party)
+    return db_party
+
+def delete_party(db: Session, party_id: int):
+    db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == party_id).first()
+    if db_party:
+        db.delete(db_party)
+        db.commit()
+    return db_party
+
+# Loan Management
+def get_loans(db: Session, party_id: int = None, skip: int = 0, limit: int = 100):
+    query = (
+        db.query(models.LoanDetails, models.PartyDetails.PartyName)
+        .join(models.PartyDetails, models.LoanDetails.PartyId == models.PartyDetails.Id)
+    )
+    if party_id is not None:
+        query = query.filter(models.LoanDetails.PartyId == party_id)
+        
+    loans = (
+        query.order_by(models.LoanDetails.Id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    result = []
+    for loan, party_name in loans:
+        item = {
+            "Id": loan.Id,
+            "PartyId": loan.PartyId,
+            "PartyName": party_name,
+            "LoanAmount": float(loan.LoanAmount),
+            "LoanStartDate": loan.LoanStartDate,
+            "NoOfInstallments": loan.NoOfInstallments,
+            "InstallmentAmount": float(loan.InstallmentAmount),
+            "InstallPeriod": loan.InstallPeriod,
+            "InstallmentDate": loan.InstallmentDate,
+            "LoanCloseDate": loan.LoanCloseDate,
+            "Status": loan.Status,
+        }
+        result.append(item)
+    return result
+
+def get_loan(db: Session, loan_id: int):
+    return db.query(models.LoanDetails).filter(models.LoanDetails.Id == loan_id).first()
+
+def create_loan(db: Session, loan: schemas.LoanCreate):
+    db_loan = models.LoanDetails(**loan.model_dump())
+    db.add(db_loan)
+    db.commit()
+    db.refresh(db_loan)
+    return db_loan
+
+def update_loan(db: Session, loan_id: int, loan: schemas.LoanCreate):
+    db_loan = db.query(models.LoanDetails).filter(models.LoanDetails.Id == loan_id).first()
+    if db_loan:
+        for key, value in loan.model_dump(exclude_unset=True).items():
+            setattr(db_loan, key, value)
+        db.commit()
+        db.refresh(db_loan)
+    return db_loan
+
+def delete_loan(db: Session, loan_id: int):
+    db_loan = db.query(models.LoanDetails).filter(models.LoanDetails.Id == loan_id).first()
+    if db_loan:
+        db.delete(db_loan)
+        db.commit()
+    return db_loan
+
+# Collection Management
+def get_collections(db: Session, skip: int = 0, limit: int = 100):
+    collections = (
+        db.query(models.CollectionDetails, models.PartyDetails.PartyName, models.LoanDetails.LoanAmount)
+        .join(models.PartyDetails, models.CollectionDetails.PartyId == models.PartyDetails.Id)
+        .join(models.LoanDetails, models.CollectionDetails.LoanId == models.LoanDetails.Id)
+        .order_by(models.CollectionDetails.Id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    result = []
+    for col, party_name, loan_amount in collections:
+        item = {
+            "Id": col.Id,
+            "LoanId": col.LoanId,
+            "PartyId": col.PartyId,
+            "PartyName": party_name,
+            "LoanAmount": float(loan_amount) if loan_amount else 0.0,
+            "CollectionDate": col.CollectionDate,
+            "Amount": float(col.Amount),
+            "PaymentMode": col.PaymentMode,
+            "ReferenceNo": col.ReferenceNo,
+            "Status": col.Status,
+            "Notes": col.Notes,
+        }
+        result.append(item)
+    return result
+
+def get_collection(db: Session, collection_id: int):
+    return db.query(models.CollectionDetails).filter(models.CollectionDetails.Id == collection_id).first()
+
+def create_collection(db: Session, collection: schemas.CollectionCreate):
+    db_col = models.CollectionDetails(**collection.model_dump())
+    db.add(db_col)
+    
+    # Adjust Party Balance and update LastPayment
+    db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == collection.PartyId).first()
+    if db_party:
+        if db_party.Balance is None:
+            db_party.Balance = Decimal(0.0)
+        db_party.Balance -= Decimal(collection.Amount)
+        db_party.LastPayment = collection.CollectionDate
+        
+    db.commit()
+    db.refresh(db_col)
+    return db_col
+
+def update_collection(db: Session, collection_id: int, collection: schemas.CollectionCreate):
+    db_col = db.query(models.CollectionDetails).filter(models.CollectionDetails.Id == collection_id).first()
+    if db_col:
+        # Calculate amount difference to adjust balance
+        diff = Decimal(collection.Amount) - db_col.Amount
+        
+        for key, value in collection.model_dump(exclude_unset=True).items():
+            setattr(db_col, key, value)
+            
+        # Adjust Party Balance
+        db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == collection.PartyId).first()
+        if db_party:
+            if db_party.Balance is None:
+                db_party.Balance = Decimal(0.0)
+            db_party.Balance -= diff
+            db_party.LastPayment = collection.CollectionDate
+            
+        db.commit()
+        db.refresh(db_col)
+    return db_col
+
+def delete_collection(db: Session, collection_id: int):
+    db_col = db.query(models.CollectionDetails).filter(models.CollectionDetails.Id == collection_id).first()
+    if db_col:
+        # Restore Party Balance
+        db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == db_col.PartyId).first()
+        if db_party and db_party.Balance is not None:
+            db_party.Balance += db_col.Amount
+            
+        db.delete(db_col)
+        db.commit()
+    return db_col
+

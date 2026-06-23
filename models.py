@@ -1,0 +1,58 @@
+from sqlalchemy import Column, Integer, String, DECIMAL, Date, ForeignKey, Enum
+import enum
+from database import Base
+
+class Login(Base):
+    __tablename__ = "Login"
+
+    Id = Column(Integer, primary_key=True, index=True)
+    Username = Column(String(50), unique=True, index=True)
+    PasswordHash = Column(String(255))
+    Role = Column(String(20), default="User")
+
+class PartyDetails(Base):
+    __tablename__ = "PartyDetails"
+
+    Id = Column(Integer, primary_key=True, index=True)
+    PartyName = Column(String(100), index=True)
+    ContactPerson = Column(String(100))
+    Phone = Column(String(20))
+    Email = Column(String(100))
+    Address = Column(String(500))
+    GstNumber = Column(String(50))
+    Balance = Column(DECIMAL(18, 2), default=0.0)
+    LastPayment = Column(Date, nullable=True)
+
+class InstallPeriod(str, enum.Enum):
+    day = "day"
+    week = "week"
+    month = "month"
+
+class LoanDetails(Base):
+    __tablename__ = "LoanDetails"
+
+    Id = Column(Integer, primary_key=True, index=True)
+    PartyId = Column(Integer, ForeignKey("PartyDetails.Id"), nullable=False)
+    LoanAmount = Column(DECIMAL(18, 2), nullable=False)
+    LoanStartDate = Column(Date, nullable=False)
+    NoOfInstallments = Column(Integer, nullable=False)
+    InstallmentAmount = Column(DECIMAL(18, 2), nullable=False)
+    InstallPeriod = Column(String(10), nullable=False, default="month")
+    InstallmentDate = Column(Integer, nullable=True)
+    LoanCloseDate = Column(Date, nullable=True)
+    Status = Column(String(20), default="Active")
+    Notes = Column(String(500), nullable=True)
+
+class CollectionDetails(Base):
+    __tablename__ = "CollectionDetails"
+
+    Id = Column(Integer, primary_key=True, index=True)
+    LoanId = Column(Integer, ForeignKey("LoanDetails.Id"), nullable=False)
+    PartyId = Column(Integer, ForeignKey("PartyDetails.Id"), nullable=False)
+    CollectionDate = Column(Date, nullable=False)
+    Amount = Column(DECIMAL(18, 2), nullable=False)
+    PaymentMode = Column(String(20), nullable=False)
+    ReferenceNo = Column(String(100), nullable=True)
+    Status = Column(String(20), default="Received")
+    Notes = Column(String(500), nullable=True)
+

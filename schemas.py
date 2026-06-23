@@ -1,0 +1,112 @@
+from pydantic import BaseModel
+from typing import Optional
+from datetime import date
+
+# Login Schemas
+class LoginBase(BaseModel):
+    Username: str
+
+class LoginCreate(LoginBase):
+    Password: str
+
+class LoginResponse(LoginBase):
+    Id: int
+    Role: str
+
+    class Config:
+        from_attributes = True
+
+# Party Schemas
+class PartyBase(BaseModel):
+    PartyName: str
+    ContactPerson: Optional[str] = None
+    Phone: str
+    Email: Optional[str] = None
+    Address: Optional[str] = None
+    GstNumber: Optional[str] = None
+    Balance: Optional[float] = 0.0
+    LastPayment: Optional[date] = None
+
+class PartyCreate(PartyBase):
+    pass
+
+class PartyResponse(PartyBase):
+    Id: int
+
+    class Config:
+        from_attributes = True
+
+# Loan Schemas
+class LoanBase(BaseModel):
+    PartyId: int
+    LoanAmount: float
+    LoanStartDate: date
+    NoOfInstallments: int
+    InstallmentAmount: float
+    InstallPeriod: str  # "day", "week", "month"
+    InstallmentDate: Optional[int] = None   # day-of-month (1-31) or day offset
+    LoanCloseDate: Optional[date] = None
+    Status: Optional[str] = "Active"
+    Notes: Optional[str] = None
+
+class LoanCreate(LoanBase):
+    pass
+
+class LoanResponse(LoanBase):
+    Id: int
+
+    class Config:
+        from_attributes = True
+
+class LoanListItem(BaseModel):
+    Id: int
+    PartyId: int
+    PartyName: Optional[str] = None
+    LoanAmount: float
+    LoanStartDate: date
+    NoOfInstallments: int
+    InstallmentAmount: float
+    InstallPeriod: str
+    InstallmentDate: Optional[int] = None
+    LoanCloseDate: Optional[date] = None
+    Status: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+# Collection Schemas
+class CollectionBase(BaseModel):
+    LoanId: int
+    PartyId: int
+    CollectionDate: date
+    Amount: float
+    PaymentMode: str
+    ReferenceNo: Optional[str] = None
+    Status: Optional[str] = "Received"
+    Notes: Optional[str] = None
+
+class CollectionCreate(CollectionBase):
+    pass
+
+class CollectionResponse(CollectionBase):
+    Id: int
+
+    class Config:
+        from_attributes = True
+
+class CollectionListItem(BaseModel):
+    Id: int
+    LoanId: int
+    PartyId: int
+    PartyName: Optional[str] = None
+    LoanAmount: Optional[float] = None
+    CollectionDate: date
+    Amount: float
+    PaymentMode: str
+    ReferenceNo: Optional[str] = None
+    Status: Optional[str] = None
+    Notes: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+

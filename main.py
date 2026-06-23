@@ -1,0 +1,127 @@
+from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+from typing import List, Optional
+
+import models
+import schemas
+import crud
+from database import engine, get_db
+
+# Only needed if you didn't run init_db.py
+# models.Base.metadata.create_all(bind=engine)
+
+app = FastAPI(title="Collection ERP API")
+
+# Configure CORS for React frontend (localhost:3000)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.get("/")
+def read_root():
+    return {"message": "Welcome to Collection ERP API"}
+
+# --- Auth Routes ---
+@app.post("/api/auth/login", response_model=schemas.LoginResponse)
+def login(user: schemas.LoginCreate, db: Session = Depends(get_db)):
+    db_user = crud.get_user_by_username(db, username=user.Username)
+    if not db_user or db_user.PasswordHash != user.Password:
+        raise HTTPException(status_code=400, detail="Invalid username or password")
+    return db_user
+
+# --- Party Routes ---
+@app.get("/api/parties", response_model=List[schemas.PartyResponse])
+def read_parties(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+    parties = crud.get_parties(db, skip=skip, limit=limit)
+    return parties
+
+@app.get("/api/parties/{party_id}", response_model=schemas.PartyResponse)
+def read_party(party_id: int, db: Session = Depends(get_db)):
+    db_party = crud.get_party(db, party_id=party_id)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    return db_party
+
+@app.post("/api/parties", response_model=schemas.PartyResponse)
+def create_party(party: schemas.PartyCreate, db: Session = Depends(get_db)):
+    return crud.create_party(db=db, party=party)
+
+@app.put("/api/parties/{party_id}", response_model=schemas.PartyResponse)
+def update_party(party_id: int, party: schemas.PartyCreate, db: Session = Depends(get_db)):
+    db_party = crud.update_party(db, party_id=party_id, party=party)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    return db_party
+
+@app.delete("/api/parties/{party_id}")
+def delete_party(party_id: int, db: Session = Depends(get_db)):
+    db_party = crud.delete_party(db, party_id=party_id)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    return {"ok": True}
+
+# --- Loan Routes ---
+@app.get("/api/loans", response_model=List[schemas.LoanListItem])
+def read_loans(party_id: Optional[int] = None, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+    return crud.get_loans(db, party_id=party_id, skip=skip, limit=limit)
+
+@app.get("/api/loans/{loan_id}", response_model=schemas.LoanResponse)
+def read_loan(loan_id: int, db: Session = Depends(get_db)):
+    db_loan = crud.get_loan(db, loan_id=loan_id)
+    if db_loan is None:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    return db_loan
+
+@app.post("/api/loans", response_model=schemas.LoanResponse)
+def create_loan(loan: schemas.LoanCreate, db: Session = Depends(get_db)):
+    return crud.create_loan(db=db, loan=loan)
+
+@app.put("/api/loans/{loan_id}", response_model=schemas.LoanResponse)
+def update_loan(loan_id: int, loan: schemas.LoanCreate, db: Session = Depends(get_db)):
+    db_loan = crud.update_loan(db, loan_id=loan_id, loan=loan)
+    if db_loan is None:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    return db_loan
+
+@app.delete("/api/loans/{loan_id}")
+def delete_loan(loan_id: int, db: Session = Depends(get_db)):
+    db_loan = crud.delete_loan(db, loan_id=loan_id)
+    if db_loan is None:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    return {"ok": True}
+
+# --- Collection Routes ---
+@app.get("/api/collections", response_model=List[schemas.CollectionListItem])
+def read_collections(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+    return crud.get_collections(db, skip=skip, limit=limit)
+
+@app.get("/api/collections/{collection_id}", response_model=schemas.CollectionResponse)
+def read_collection(collection_id: int, db: Session = Depends(get_db)):
+    db_col = crud.get_collection(db, collection_id=collection_id)
+    if db_col is None:
+        raise HTTPException(status_code=404, detail="Collection record not found")
+    return db_col
+
+@app.post("/api/collections", response_model=schemas.CollectionResponse)
+def create_collection(collection: schemas.CollectionCreate, db: Session = Depends(get_db)):
+    return crud.create_collection(db=db, collection=collection)
+
+@app.put("/api/collections/{collection_id}", response_model=schemas.CollectionResponse)
+def update_collection(collection_id: int, collection: schemas.CollectionCreate, db: Session = Depends(get_db)):
+    db_col = crud.update_collection(db, collection_id=collection_id, collection=collection)
+    if db_col is None:
+        raise HTTPException(status_code=404, detail="Collection record not found")
+    return db_col
+
+@app.delete("/api/collections/{collection_id}")
+def delete_collection(collection_id: int, db: Session = Depends(get_db)):
+    db_col = crud.delete_collection(db, collection_id=collection_id)
+    if db_col is None:
+        raise HTTPException(status_code=404, detail="Collection record not found")
+    return {"ok": True}
+
