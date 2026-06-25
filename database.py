@@ -6,7 +6,8 @@ import os
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
-    DATABASE_URL = "mssql+pyodbc://localhost/collectionapp?driver=ODBC+Driver+17+for+SQL+Server&Trusted_Connection=yes"
+    # Default to PostgreSQL for local development
+    DATABASE_URL = "postgresql://user:password@localhost/collectionapp"
 else:
     # Handle cloud postgres url protocol compatibility
     if DATABASE_URL.startswith("postgres://"):
@@ -23,3 +24,4 @@ def get_db():
         yield db
     finally:
         db.close()
+
