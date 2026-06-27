@@ -77,6 +77,11 @@ def get_loan(db: Session, loan_id: int):
 def create_loan(db: Session, loan: schemas.LoanCreate):
     db_loan = models.LoanDetails(**loan.model_dump())
     db.add(db_loan)
+    db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == loan.PartyId).first()
+    if db_party:
+        if db_party.Balance is None:
+            db_party.Balance = Decimal(0)
+        db_party.Balance += Decimal(loan.LoanAmount)
     db.commit()
     db.refresh(db_loan)
     return db_loan
@@ -84,8 +89,16 @@ def create_loan(db: Session, loan: schemas.LoanCreate):
 def update_loan(db: Session, loan_id: int, loan: schemas.LoanCreate):
     db_loan = db.query(models.LoanDetails).filter(models.LoanDetails.Id == loan_id).first()
     if db_loan:
+        old_amount = db_loan.LoanAmount
         for key, value in loan.model_dump(exclude_unset=True).items():
             setattr(db_loan, key, value)
+        diff = Decimal(loan.LoanAmount) - old_amount
+        if diff != 0:
+            db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == db_loan.PartyId).first()
+            if db_party:
+                if db_party.Balance is None:
+                    db_party.Balance = Decimal(0)
+                db_party.Balance += diff
         db.commit()
         db.refresh(db_loan)
     return db_loan
@@ -93,6 +106,9 @@ def update_loan(db: Session, loan_id: int, loan: schemas.LoanCreate):
 def delete_loan(db: Session, loan_id: int):
     db_loan = db.query(models.LoanDetails).filter(models.LoanDetails.Id == loan_id).first()
     if db_loan:
+        db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == db_loan.PartyId).first()
+        if db_party and db_party.Balance is not None:
+            db_party.Balance -= db_loan.LoanAmount
         db.delete(db_loan)
         db.commit()
     return db_loan

@@ -1,0 +1,64 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+**Run the development server:**
+```bash
+uvicorn main:app --reload --port 8000
+```
+
+**Run with Docker:**
+```bash
+docker build -t collection-api .
+docker run -p 8000:8000 -e DATABASE_URL=<url> collection-api
+```
+
+**Initialize the database (MS SQL Server local only):**
+```bash
+python init_db.py
+```
+
+**Seed the default admin user:**
+```bash
+python seed_admin.py
+```
+
+**Interactive API docs:** `http://localhost:8000/docs`
+
+## Architecture
+
+This is a FastAPI backend for a loan collection ERP. There are no tests.
+
+### File roles
+
+- `main.py` — all route definitions; thin layer that calls into `crud.py`
+- `crud.py` — all database logic; the only place that touches the ORM session
+- `models.py` — SQLAlchemy ORM models mapping to DB tables
+- `schemas.py` — Pydantic models for request validation and response serialization
+- `database.py` — engine/session setup; reads `DATABASE_URL` env var
+
+### Database
+
+Defaults to MS SQL Server via ODBC (`mssql+pyodbc`) when `DATABASE_URL` is not set. Set `DATABASE_URL` to a `postgresql://` connection string for Postgres (the `postgres://` prefix is normalized automatically). `init_db.py` is MS SQL Server-specific and creates the database + tables; for PostgreSQL, use `models.Base.metadata.create_all(bind=engine)` directly.
+
+### Domain model
+
+Three core entities with a fixed relationship chain: **PartyDetails → LoanDetails → CollectionDetails**.
+
+- A `PartyDetails` record represents a borrower. `Balance` and `LastPayment` are denormalized fields kept in sync by `crud.py` whenever a `CollectionDetails` record is created, updated, or deleted.
+- A `LoanDetails` record belongs to one party. `InstallPeriod` is `"day"`, `"week"`, or `"month"`.
+- A `CollectionDetails` record is a payment against a loan. Creating/updating/deleting one also adjusts the parent party's `Balance`.
+
+### List endpoints vs detail endpoints
+
+List endpoints (`GET /api/loans`, `GET /api/collections`) return enriched list schemas (`LoanListItem`, `CollectionListItem`) that include denormalized fields like `PartyName` and `LoanAmount` via joined queries in `crud.py`. Detail endpoints return the raw ORM-backed schemas.
+
+### Auth
+
+`POST /api/auth/login` compares plain-text `Password` against `PasswordHash` in the DB — no hashing is implemented yet. There is no JWT or session; the frontend receives the user record directly.
+
+### CORS
+
+Configured to allow only `http://localhost:3000` (the React frontend). Update `allow_origins` in `main.py` when deploying.

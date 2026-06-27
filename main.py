@@ -1,30 +1,60 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from typing import List, Optional
+from decimal import Decimal
+import os
 
 import models
 import schemas
 import crud
-from database import engine, get_db
+from database import engine, get_db, SessionLocal
 
-# Only needed if you didn't run init_db.py
-# models.Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="Collection ERP API")
+def _init_db():
+    models.Base.metadata.create_all(bind=engine)
 
-# Configure CORS for React frontend (localhost:3000)
+
+def _seed_admin():
+    db = SessionLocal()
+    try:
+        exists = db.query(models.Login).filter(models.Login.Username == "admin").first()
+        if not exists:
+            db.add(models.Login(Username="admin", PasswordHash="admin123", Role="Admin"))
+            db.commit()
+    finally:
+        db.close()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        _init_db()
+        _seed_admin()
+    except Exception as e:
+        print(f"[startup] DB init failed: {e}")
+    yield
+
+
+app = FastAPI(title="Collection ERP API", lifespan=lifespan)
+
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
+allowed_origins = [o.strip() for o in _raw_origins.split(",")]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
 @app.get("/")
 def read_root():
     return {"message": "Welcome to Collection ERP API"}
+
 
 # --- Auth Routes ---
 @app.post("/api/auth/login", response_model=schemas.LoginResponse)
@@ -34,11 +64,11 @@ def login(user: schemas.LoginCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Invalid username or password")
     return db_user
 
+
 # --- Party Routes ---
 @app.get("/api/parties", response_model=List[schemas.PartyResponse])
 def read_parties(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
-    parties = crud.get_parties(db, skip=skip, limit=limit)
-    return parties
+    return crud.get_parties(db, skip=skip, limit=limit)
 
 @app.get("/api/parties/{party_id}", response_model=schemas.PartyResponse)
 def read_party(party_id: int, db: Session = Depends(get_db)):
@@ -65,7 +95,12 @@ def delete_party(party_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Party not found")
     return {"ok": True}
 
+
 # --- Loan Routes ---
+@app.get("/api/parties/{party_id}/loans", response_model=List[schemas.LoanListItem])
+def read_party_loans(party_id: int, db: Session = Depends(get_db)):
+    return crud.get_loans(db, party_id=party_id)
+
 @app.get("/api/loans", response_model=List[schemas.LoanListItem])
 def read_loans(party_id: Optional[int] = None, skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     return crud.get_loans(db, party_id=party_id, skip=skip, limit=limit)
@@ -94,6 +129,7 @@ def delete_loan(loan_id: int, db: Session = Depends(get_db)):
     if db_loan is None:
         raise HTTPException(status_code=404, detail="Loan not found")
     return {"ok": True}
+
 
 # --- Collection Routes ---
 @app.get("/api/collections", response_model=List[schemas.CollectionListItem])
@@ -124,4 +160,3 @@ def delete_collection(collection_id: int, db: Session = Depends(get_db)):
     if db_col is None:
         raise HTTPException(status_code=404, detail="Collection record not found")
     return {"ok": True}
-
