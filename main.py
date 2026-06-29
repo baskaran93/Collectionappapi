@@ -39,13 +39,14 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Collection ERP API", lifespan=lifespan)
 
-_raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
-allowed_origins = [o.strip() for o in _raw_origins.split(",")]
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "*")
+_allow_all = _raw_origins.strip() == "*"
+allowed_origins = ["*"] if _allow_all else [o.strip() for o in _raw_origins.split(",")]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_credentials=True,
+    allow_credentials=not _allow_all,  # credentials cannot be used with wildcard origin
     allow_methods=["*"],
     allow_headers=["*"],
 )
