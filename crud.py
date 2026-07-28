@@ -3,10 +3,41 @@ import models
 import schemas
 from typing import List
 from decimal import Decimal
+from security import hash_password, verify_password
 
 # Authentication
 def get_user_by_username(db: Session, username: str):
     return db.query(models.Login).filter(models.Login.Username == username).first()
+
+def authenticate_user(db: Session, username: str, password: str):
+    db_user = get_user_by_username(db, username)
+    if not db_user or not verify_password(password, db_user.PasswordHash):
+        return None
+    return db_user
+
+def change_password(db: Session, username: str, old_password: str, new_password: str):
+    db_user = get_user_by_username(db, username)
+    if not db_user or not verify_password(old_password, db_user.PasswordHash):
+        return None
+    db_user.PasswordHash = hash_password(new_password)
+    db.commit()
+    db.refresh(db_user)
+    return db_user
+
+# User Management
+def get_users(db: Session):
+    return db.query(models.Login).order_by(models.Login.Id).all()
+
+def create_user(db: Session, user: schemas.UserCreate):
+    db_user = models.Login(
+        Username=user.Username,
+        PasswordHash=hash_password(user.Password),
+        Role=user.Role,
+    )
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+    return db_user
 
 # Party Management
 def get_parties(db: Session, skip: int = 0, limit: int = 100) -> List[models.PartyDetails]:
