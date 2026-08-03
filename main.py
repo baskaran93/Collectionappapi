@@ -14,11 +14,11 @@ from database import engine, get_db
 
 app = FastAPI(title="Collection ERP API")
 
-# Configure CORS for React frontend (localhost:3000)
+# CORS: the app is a mobile client (no cookies/credentials), so a wildcard origin is safe here.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
