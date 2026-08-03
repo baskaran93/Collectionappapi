@@ -117,7 +117,10 @@ def update_party(party_id: int, party: schemas.PartyCreate, db: Session = Depend
 
 @app.delete("/api/parties/{party_id}")
 def delete_party(party_id: int, db: Session = Depends(get_db)):
-    db_party = crud.delete_party(db, party_id=party_id)
+    try:
+        db_party = crud.delete_party(db, party_id=party_id)
+    except crud.HasDependentRecordsError as e:
+        raise HTTPException(status_code=400, detail=e.message)
     if db_party is None:
         raise HTTPException(status_code=404, detail="Party not found")
     return {"ok": True}
@@ -152,7 +155,10 @@ def update_loan(loan_id: int, loan: schemas.LoanCreate, db: Session = Depends(ge
 
 @app.delete("/api/loans/{loan_id}")
 def delete_loan(loan_id: int, db: Session = Depends(get_db)):
-    db_loan = crud.delete_loan(db, loan_id=loan_id)
+    try:
+        db_loan = crud.delete_loan(db, loan_id=loan_id)
+    except crud.HasDependentRecordsError as e:
+        raise HTTPException(status_code=400, detail=e.message)
     if db_loan is None:
         raise HTTPException(status_code=404, detail="Loan not found")
     return {"ok": True}

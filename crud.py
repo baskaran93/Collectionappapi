@@ -5,6 +5,14 @@ from typing import List
 from decimal import Decimal
 from security import hash_password, verify_password
 
+
+class HasDependentRecordsError(Exception):
+    """Raised when a delete is blocked because dependent rows still reference it."""
+    def __init__(self, message: str):
+        self.message = message
+        super().__init__(message)
+
+
 # Authentication
 def get_user_by_username(db: Session, username: str):
     return db.query(models.Login).filter(models.Login.Username == username).first()
@@ -65,6 +73,12 @@ def update_party(db: Session, party_id: int, party: schemas.PartyCreate):
 def delete_party(db: Session, party_id: int):
     db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == party_id).first()
     if db_party:
+        loan_count = db.query(models.LoanDetails).filter(models.LoanDetails.PartyId == party_id).count()
+        if loan_count > 0:
+            raise HasDependentRecordsError(
+                f"This party has {loan_count} loan{'s' if loan_count != 1 else ''} on record and cannot be deleted. "
+                "Please delete or reassign those loans first."
+            )
         db.delete(db_party)
         db.commit()
     return db_party
@@ -137,6 +151,13 @@ def update_loan(db: Session, loan_id: int, loan: schemas.LoanCreate):
 def delete_loan(db: Session, loan_id: int):
     db_loan = db.query(models.LoanDetails).filter(models.LoanDetails.Id == loan_id).first()
     if db_loan:
+        collection_count = db.query(models.CollectionDetails).filter(models.CollectionDetails.LoanId == loan_id).count()
+        if collection_count > 0:
+            raise HasDependentRecordsError(
+                f"This loan has {collection_count} collection{'s' if collection_count != 1 else ''} recorded against it "
+                "and cannot be deleted while it's in progress. Please delete those collection entries first, "
+                "or close the loan instead of deleting it."
+            )
         db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == db_loan.PartyId).first()
         if db_party and db_party.Balance is not None:
             db_party.Balance -= db_loan.LoanAmount
