@@ -14,8 +14,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Expose port 8000
+# Expose port 8000 (local/default; Render overrides via $PORT at runtime)
 EXPOSE 8000
 
-# Start FastAPI application
+# Start FastAPI application — shell form so $PORT expands (Render/Railway set this dynamically)
 CMD uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}

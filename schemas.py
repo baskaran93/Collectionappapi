@@ -16,6 +16,24 @@ class LoginResponse(LoginBase):
     class Config:
         from_attributes = True
 
+class ChangePasswordRequest(BaseModel):
+    Username: str
+    OldPassword: str
+    NewPassword: str
+
+class UserCreate(BaseModel):
+    Username: str
+    Password: str
+    Role: Optional[str] = "User"
+
+class UserResponse(BaseModel):
+    Id: int
+    Username: str
+    Role: str
+
+    class Config:
+        from_attributes = True
+
 # Party Schemas
 class PartyBase(BaseModel):
     PartyName: str

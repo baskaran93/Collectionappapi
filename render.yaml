@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: collectionapp-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        sync: false

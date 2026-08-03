@@ -11,6 +11,10 @@ else:
     # Handle cloud postgres url protocol compatibility
     if DATABASE_URL.startswith("postgres://"):
         DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    # Supabase (and most managed Postgres providers) require SSL
+    if DATABASE_URL.startswith("postgresql://") and "sslmode=" not in DATABASE_URL:
+        separator = "&" if "?" in DATABASE_URL else "?"
+        DATABASE_URL = f"{DATABASE_URL}{separator}sslmode=require"
 
 _connect_args = {"connect_timeout": 10} if DATABASE_URL.startswith("postgresql") else {}
 engine = create_engine(DATABASE_URL, connect_args=_connect_args, pool_pre_ping=True)

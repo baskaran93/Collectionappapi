@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from decimal import Decimal
@@ -60,11 +61,36 @@ def read_root():
 # --- Auth Routes ---
 @app.post("/api/auth/login", response_model=schemas.LoginResponse)
 def login(user: schemas.LoginCreate, db: Session = Depends(get_db)):
-    db_user = crud.get_user_by_username(db, username=user.Username)
-    if not db_user or db_user.PasswordHash != user.Password:
+    db_user = crud.authenticate_user(db, username=user.Username, password=user.Password)
+    if not db_user:
         raise HTTPException(status_code=400, detail="Invalid username or password")
     return db_user
 
+@app.post("/api/auth/change-password", response_model=schemas.LoginResponse)
+def change_password(payload: schemas.ChangePasswordRequest, db: Session = Depends(get_db)):
+    if len(payload.NewPassword) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+    db_user = crud.change_password(db, username=payload.Username, old_password=payload.OldPassword, new_password=payload.NewPassword)
+    if not db_user:
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    return db_user
+
+# --- User Management Routes ---
+@app.get("/api/users", response_model=List[schemas.UserResponse])
+def read_users(db: Session = Depends(get_db)):
+    return crud.get_users(db)
+
+@app.post("/api/users", response_model=schemas.UserResponse)
+def create_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
+    if len(user.Password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    if crud.get_user_by_username(db, username=user.Username):
+        raise HTTPException(status_code=400, detail="Username already exists.")
+    try:
+        return crud.create_user(db, user=user)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Username already exists.")
 
 # --- Party Routes ---
 @app.get("/api/parties", response_model=List[schemas.PartyResponse])
