@@ -36,6 +36,9 @@ def change_password(db: Session, username: str, old_password: str, new_password:
 def get_users(db: Session):
     return db.query(models.Login).order_by(models.Login.Id).all()
 
+def get_user(db: Session, user_id: int):
+    return db.query(models.Login).filter(models.Login.Id == user_id).first()
+
 def create_user(db: Session, user: schemas.UserCreate):
     db_user = models.Login(
         Username=user.Username,
@@ -45,6 +48,17 @@ def create_user(db: Session, user: schemas.UserCreate):
     db.add(db_user)
     db.commit()
     db.refresh(db_user)
+    return db_user
+
+def update_user(db: Session, user_id: int, user: schemas.UserUpdate):
+    db_user = db.query(models.Login).filter(models.Login.Id == user_id).first()
+    if db_user:
+        db_user.Username = user.Username
+        db_user.Role = user.Role
+        if user.Password:
+            db_user.PasswordHash = hash_password(user.Password)
+        db.commit()
+        db.refresh(db_user)
     return db_user
 
 # Party Management

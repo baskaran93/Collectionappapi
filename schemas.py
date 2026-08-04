@@ -26,6 +26,11 @@ class UserCreate(BaseModel):
     Password: str
     Role: Optional[str] = "User"
 
+class UserUpdate(BaseModel):
+    Username: str
+    Role: str
+    Password: Optional[str] = None
+
 class UserResponse(BaseModel):
     Id: int
     Username: str

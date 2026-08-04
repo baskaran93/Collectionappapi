@@ -92,6 +92,29 @@ def create_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=400, detail="Username already exists.")
 
+@app.get("/api/users/{user_id}", response_model=schemas.UserResponse)
+def read_user(user_id: int, db: Session = Depends(get_db)):
+    db_user = crud.get_user(db, user_id=user_id)
+    if not db_user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return db_user
+
+@app.put("/api/users/{user_id}", response_model=schemas.UserResponse)
+def update_user(user_id: int, user: schemas.UserUpdate, db: Session = Depends(get_db)):
+    if user.Password and len(user.Password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    existing = crud.get_user_by_username(db, username=user.Username)
+    if existing and existing.Id != user_id:
+        raise HTTPException(status_code=400, detail="Username already exists.")
+    try:
+        db_user = crud.update_user(db, user_id=user_id, user=user)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Username already exists.")
+    if not db_user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return db_user
+
 # --- Party Routes ---
 @app.get("/api/parties", response_model=List[schemas.PartyResponse])
 def read_parties(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
