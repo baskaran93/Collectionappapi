@@ -59,9 +59,24 @@ class PartyResponse(PartyBase):
     class Config:
         from_attributes = True
 
+# Loan Type Schemas
+class LoanTypeBase(BaseModel):
+    TypeName: str
+    Description: Optional[str] = None
+
+class LoanTypeCreate(LoanTypeBase):
+    pass
+
+class LoanTypeResponse(LoanTypeBase):
+    Id: int
+
+    class Config:
+        from_attributes = True
+
 # Loan Schemas
 class LoanBase(BaseModel):
     PartyId: int
+    LoanTypeId: Optional[int] = None
     LoanAmount: float
     LoanStartDate: date
     NoOfInstallments: int
@@ -73,18 +88,22 @@ class LoanBase(BaseModel):
     Notes: Optional[str] = None
 
 class LoanCreate(LoanBase):
-    pass
+    LoanTypeId: int  # required when creating a new loan
 
 class LoanResponse(LoanBase):
     Id: int
+    LoanNo: str
 
     class Config:
         from_attributes = True
 
 class LoanListItem(BaseModel):
     Id: int
+    LoanNo: str
     PartyId: int
     PartyName: Optional[str] = None
+    LoanTypeId: Optional[int] = None
+    LoanTypeName: Optional[str] = None
     LoanAmount: float
     LoanStartDate: date
     NoOfInstallments: int

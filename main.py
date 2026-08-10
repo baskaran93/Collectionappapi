@@ -149,6 +149,48 @@ def delete_party(party_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+# --- Loan Type Routes ---
+@app.get("/api/loan-types", response_model=List[schemas.LoanTypeResponse])
+def read_loan_types(db: Session = Depends(get_db)):
+    return crud.get_loan_types(db)
+
+@app.get("/api/loan-types/{loan_type_id}", response_model=schemas.LoanTypeResponse)
+def read_loan_type(loan_type_id: int, db: Session = Depends(get_db)):
+    db_loan_type = crud.get_loan_type(db, loan_type_id=loan_type_id)
+    if db_loan_type is None:
+        raise HTTPException(status_code=404, detail="Loan type not found")
+    return db_loan_type
+
+@app.post("/api/loan-types", response_model=schemas.LoanTypeResponse)
+def create_loan_type(loan_type: schemas.LoanTypeCreate, db: Session = Depends(get_db)):
+    try:
+        return crud.create_loan_type(db=db, loan_type=loan_type)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="A loan type with this name already exists.")
+
+@app.put("/api/loan-types/{loan_type_id}", response_model=schemas.LoanTypeResponse)
+def update_loan_type(loan_type_id: int, loan_type: schemas.LoanTypeCreate, db: Session = Depends(get_db)):
+    try:
+        db_loan_type = crud.update_loan_type(db, loan_type_id=loan_type_id, loan_type=loan_type)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="A loan type with this name already exists.")
+    if db_loan_type is None:
+        raise HTTPException(status_code=404, detail="Loan type not found")
+    return db_loan_type
+
+@app.delete("/api/loan-types/{loan_type_id}")
+def delete_loan_type(loan_type_id: int, db: Session = Depends(get_db)):
+    try:
+        db_loan_type = crud.delete_loan_type(db, loan_type_id=loan_type_id)
+    except crud.HasDependentRecordsError as e:
+        raise HTTPException(status_code=400, detail=e.message)
+    if db_loan_type is None:
+        raise HTTPException(status_code=404, detail="Loan type not found")
+    return {"ok": True}
+
+
 # --- Loan Routes ---
 @app.get("/api/parties/{party_id}/loans", response_model=List[schemas.LoanListItem])
 def read_party_loans(party_id: int, db: Session = Depends(get_db)):

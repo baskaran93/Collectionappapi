@@ -28,11 +28,20 @@ class InstallPeriod(str, enum.Enum):
     week = "week"
     month = "month"
 
+class LoanTypeDetails(Base):
+    __tablename__ = "LoanTypeDetails"
+
+    Id = Column(Integer, primary_key=True, index=True)
+    TypeName = Column(String(100), unique=True, nullable=False, index=True)
+    Description = Column(String(500), nullable=True)
+
 class LoanDetails(Base):
     __tablename__ = "LoanDetails"
 
     Id = Column(Integer, primary_key=True, index=True)
+    LoanNo = Column(String(20), unique=True, nullable=False, index=True)
     PartyId = Column(Integer, ForeignKey("PartyDetails.Id"), nullable=False)
+    LoanTypeId = Column(Integer, ForeignKey("LoanTypeDetails.Id"), nullable=True)
     LoanAmount = Column(DECIMAL(18, 2), nullable=False)
     LoanStartDate = Column(Date, nullable=False)
     NoOfInstallments = Column(Integer, nullable=False)

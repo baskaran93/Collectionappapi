@@ -3,6 +3,7 @@ import models
 import schemas
 from typing import List
 from decimal import Decimal
+from datetime import date
 from security import hash_password, verify_password
 
 
@@ -97,15 +98,74 @@ def delete_party(db: Session, party_id: int):
         db.commit()
     return db_party
 
+# Loan Type Management
+def get_loan_types(db: Session):
+    return db.query(models.LoanTypeDetails).order_by(models.LoanTypeDetails.TypeName).all()
+
+def get_loan_type(db: Session, loan_type_id: int):
+    return db.query(models.LoanTypeDetails).filter(models.LoanTypeDetails.Id == loan_type_id).first()
+
+def create_loan_type(db: Session, loan_type: schemas.LoanTypeCreate):
+    db_loan_type = models.LoanTypeDetails(**loan_type.model_dump())
+    db.add(db_loan_type)
+    db.commit()
+    db.refresh(db_loan_type)
+    return db_loan_type
+
+def update_loan_type(db: Session, loan_type_id: int, loan_type: schemas.LoanTypeCreate):
+    db_loan_type = db.query(models.LoanTypeDetails).filter(models.LoanTypeDetails.Id == loan_type_id).first()
+    if db_loan_type:
+        for key, value in loan_type.model_dump(exclude_unset=True).items():
+            setattr(db_loan_type, key, value)
+        db.commit()
+        db.refresh(db_loan_type)
+    return db_loan_type
+
+def delete_loan_type(db: Session, loan_type_id: int):
+    db_loan_type = db.query(models.LoanTypeDetails).filter(models.LoanTypeDetails.Id == loan_type_id).first()
+    if db_loan_type:
+        loan_count = db.query(models.LoanDetails).filter(models.LoanDetails.LoanTypeId == loan_type_id).count()
+        if loan_count > 0:
+            raise HasDependentRecordsError(
+                f"This loan type is used by {loan_count} loan{'s' if loan_count != 1 else ''} and cannot be deleted."
+            )
+        db.delete(db_loan_type)
+        db.commit()
+    return db_loan_type
+
 # Loan Management
+def _financial_year_code(loan_date: date) -> str:
+    """April-March Indian financial year, e.g. 2025-08-15 -> '2526'."""
+    start_year = loan_date.year if loan_date.month >= 4 else loan_date.year - 1
+    return f"{start_year % 100:02d}{(start_year + 1) % 100:02d}"
+
+def generate_loan_no(db: Session, loan_start_date: date) -> str:
+    fy = _financial_year_code(loan_start_date)
+    mm = f"{loan_start_date.month:02d}"
+    prefix = f"{fy}/{mm}/"
+    existing = (
+        db.query(models.LoanDetails.LoanNo)
+        .filter(models.LoanDetails.LoanNo.like(f"{prefix}%"))
+        .all()
+    )
+    max_seq = 0
+    for (loan_no,) in existing:
+        try:
+            seq = int(loan_no.rsplit("/", 1)[-1])
+            max_seq = max(max_seq, seq)
+        except (ValueError, IndexError):
+            continue
+    return f"{prefix}{max_seq + 1:04d}"
+
 def get_loans(db: Session, party_id: int = None, skip: int = 0, limit: int = 100):
     query = (
-        db.query(models.LoanDetails, models.PartyDetails.PartyName)
+        db.query(models.LoanDetails, models.PartyDetails.PartyName, models.LoanTypeDetails.TypeName)
         .join(models.PartyDetails, models.LoanDetails.PartyId == models.PartyDetails.Id)
+        .outerjoin(models.LoanTypeDetails, models.LoanDetails.LoanTypeId == models.LoanTypeDetails.Id)
     )
     if party_id is not None:
         query = query.filter(models.LoanDetails.PartyId == party_id)
-        
+
     loans = (
         query.order_by(models.LoanDetails.Id)
         .offset(skip)
@@ -113,11 +173,14 @@ def get_loans(db: Session, party_id: int = None, skip: int = 0, limit: int = 100
         .all()
     )
     result = []
-    for loan, party_name in loans:
+    for loan, party_name, loan_type_name in loans:
         item = {
             "Id": loan.Id,
+            "LoanNo": loan.LoanNo,
             "PartyId": loan.PartyId,
             "PartyName": party_name,
+            "LoanTypeId": loan.LoanTypeId,
+            "LoanTypeName": loan_type_name,
             "LoanAmount": float(loan.LoanAmount),
             "LoanStartDate": loan.LoanStartDate,
             "NoOfInstallments": loan.NoOfInstallments,
@@ -134,7 +197,8 @@ def get_loan(db: Session, loan_id: int):
     return db.query(models.LoanDetails).filter(models.LoanDetails.Id == loan_id).first()
 
 def create_loan(db: Session, loan: schemas.LoanCreate):
-    db_loan = models.LoanDetails(**loan.model_dump())
+    loan_no = generate_loan_no(db, loan.LoanStartDate)
+    db_loan = models.LoanDetails(**loan.model_dump(), LoanNo=loan_no)
     db.add(db_loan)
     db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == loan.PartyId).first()
     if db_party:
