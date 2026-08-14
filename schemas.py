@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import List, Optional
 from datetime import date
 
 # Login Schemas
@@ -49,12 +49,25 @@ class PartyBase(BaseModel):
     GstNumber: Optional[str] = None
     Balance: Optional[float] = 0.0
     LastPayment: Optional[date] = None
+    ProfilePhotoUrl: Optional[str] = None
 
 class PartyCreate(PartyBase):
     pass
 
+class PartyDocumentResponse(BaseModel):
+    Id: int
+    PartyId: int
+    DocumentType: Optional[str] = None
+    FileName: str
+    FileUrl: str
+    UploadedAt: Optional[date] = None
+
+    class Config:
+        from_attributes = True
+
 class PartyResponse(PartyBase):
     Id: int
+    Documents: List[PartyDocumentResponse] = []
 
     class Config:
         from_attributes = True

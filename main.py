@@ -1,16 +1,22 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from decimal import Decimal
 import os
+import uuid
 
 import models
 import schemas
 import crud
+import storage as storage_service
 from database import engine, get_db, SessionLocal
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+ALLOWED_DOCUMENT_TYPES = ALLOWED_IMAGE_TYPES | {"application/pdf"}
+MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10MB
 
 
 def _init_db():
@@ -146,6 +152,74 @@ def delete_party(party_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail=e.message)
     if db_party is None:
         raise HTTPException(status_code=404, detail="Party not found")
+    return {"ok": True}
+
+
+# --- Party Photo & Documents Routes ---
+@app.post("/api/parties/{party_id}/photo", response_model=schemas.PartyResponse)
+async def upload_party_photo(party_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    db_party = crud.get_party(db, party_id=party_id)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Only JPEG, PNG, or WEBP images are allowed.")
+    content = await file.read()
+    if len(content) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=400, detail="Image must be smaller than 10MB.")
+    ext = os.path.splitext(file.filename or "")[1] or ".jpg"
+    storage_path = f"parties/{party_id}/photo{ext}"
+    try:
+        url = storage_service.upload_file(storage_path, content, file.content_type)
+    except storage_service.StorageError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return crud.set_party_photo(db, party_id, url)
+
+@app.delete("/api/parties/{party_id}/photo", response_model=schemas.PartyResponse)
+def delete_party_photo(party_id: int, db: Session = Depends(get_db)):
+    db_party = crud.get_party(db, party_id=party_id)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    return crud.set_party_photo(db, party_id, None)
+
+@app.get("/api/parties/{party_id}/documents", response_model=List[schemas.PartyDocumentResponse])
+def read_party_documents(party_id: int, db: Session = Depends(get_db)):
+    return crud.get_party_documents(db, party_id)
+
+@app.post("/api/parties/{party_id}/documents", response_model=schemas.PartyDocumentResponse)
+async def upload_party_document(
+    party_id: int,
+    file: UploadFile = File(...),
+    document_type: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+):
+    db_party = crud.get_party(db, party_id=party_id)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    if file.content_type not in ALLOWED_DOCUMENT_TYPES:
+        raise HTTPException(status_code=400, detail="Only JPEG, PNG, WEBP, or PDF files are allowed.")
+    content = await file.read()
+    if len(content) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=400, detail="File must be smaller than 10MB.")
+    ext = os.path.splitext(file.filename or "")[1]
+    storage_path = f"parties/{party_id}/documents/{uuid.uuid4().hex}{ext}"
+    try:
+        url = storage_service.upload_file(storage_path, content, file.content_type)
+    except storage_service.StorageError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return crud.create_party_document(
+        db, party_id, document_type, file.filename or "document", url, storage_path
+    )
+
+@app.delete("/api/parties/{party_id}/documents/{document_id}")
+def delete_party_document(party_id: int, document_id: int, db: Session = Depends(get_db)):
+    db_doc = crud.get_party_document(db, document_id)
+    if db_doc is None or db_doc.PartyId != party_id:
+        raise HTTPException(status_code=404, detail="Document not found")
+    try:
+        storage_service.delete_file(db_doc.StoragePath)
+    except storage_service.StorageError:
+        pass
+    crud.delete_party_document(db, document_id)
     return {"ok": True}
 
 

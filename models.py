@@ -1,4 +1,5 @@
 from sqlalchemy import Column, Integer, String, DECIMAL, Date, ForeignKey, Enum
+from sqlalchemy.orm import relationship
 import enum
 from database import Base
 
@@ -22,6 +23,25 @@ class PartyDetails(Base):
     GstNumber = Column(String(50))
     Balance = Column(DECIMAL(18, 2), default=0.0)
     LastPayment = Column(Date, nullable=True)
+    ProfilePhotoUrl = Column(String(500), nullable=True)
+
+    Documents = relationship(
+        "PartyDocumentDetails",
+        backref="Party",
+        cascade="all, delete-orphan",
+        order_by="PartyDocumentDetails.Id",
+    )
+
+class PartyDocumentDetails(Base):
+    __tablename__ = "PartyDocumentDetails"
+
+    Id = Column(Integer, primary_key=True, index=True)
+    PartyId = Column(Integer, ForeignKey("PartyDetails.Id"), nullable=False)
+    DocumentType = Column(String(50), nullable=True)
+    FileName = Column(String(255), nullable=False)
+    FileUrl = Column(String(500), nullable=False)
+    StoragePath = Column(String(500), nullable=False)
+    UploadedAt = Column(Date, nullable=True)
 
 class InstallPeriod(str, enum.Enum):
     day = "day"

@@ -85,6 +85,46 @@ def update_party(db: Session, party_id: int, party: schemas.PartyCreate):
         db.refresh(db_party)
     return db_party
 
+def set_party_photo(db: Session, party_id: int, url: str | None):
+    db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == party_id).first()
+    if db_party:
+        db_party.ProfilePhotoUrl = url
+        db.commit()
+        db.refresh(db_party)
+    return db_party
+
+def get_party_documents(db: Session, party_id: int) -> List[models.PartyDocumentDetails]:
+    return (
+        db.query(models.PartyDocumentDetails)
+        .filter(models.PartyDocumentDetails.PartyId == party_id)
+        .order_by(models.PartyDocumentDetails.Id)
+        .all()
+    )
+
+def get_party_document(db: Session, document_id: int):
+    return db.query(models.PartyDocumentDetails).filter(models.PartyDocumentDetails.Id == document_id).first()
+
+def create_party_document(db: Session, party_id: int, document_type: str | None, file_name: str, file_url: str, storage_path: str):
+    db_doc = models.PartyDocumentDetails(
+        PartyId=party_id,
+        DocumentType=document_type,
+        FileName=file_name,
+        FileUrl=file_url,
+        StoragePath=storage_path,
+        UploadedAt=date.today(),
+    )
+    db.add(db_doc)
+    db.commit()
+    db.refresh(db_doc)
+    return db_doc
+
+def delete_party_document(db: Session, document_id: int):
+    db_doc = get_party_document(db, document_id)
+    if db_doc:
+        db.delete(db_doc)
+        db.commit()
+    return db_doc
+
 def delete_party(db: Session, party_id: int):
     db_party = db.query(models.PartyDetails).filter(models.PartyDetails.Id == party_id).first()
     if db_party:
