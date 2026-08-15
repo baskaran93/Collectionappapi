@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DECIMAL, Date, DateTime, Boolean, ForeignKey, Enum
+from sqlalchemy import Column, Integer, String, DECIMAL, Date, DateTime, ForeignKey, Enum
 from sqlalchemy.orm import relationship
 import enum
 from database import Base
@@ -24,6 +24,13 @@ class PartyDetails(Base):
     Balance = Column(DECIMAL(18, 2), default=0.0)
     LastPayment = Column(Date, nullable=True)
     ProfilePhotoUrl = Column(String(500), nullable=True)
+    PinHash = Column(String(255), nullable=True)
+    PinFailedAttempts = Column(Integer, default=0)
+    PinLockedUntil = Column(DateTime, nullable=True)
+
+    @property
+    def HasPin(self):
+        return bool(self.PinHash)
 
     Documents = relationship(
         "PartyDocumentDetails",
@@ -42,18 +49,6 @@ class PartyDocumentDetails(Base):
     FileUrl = Column(String(500), nullable=False)
     StoragePath = Column(String(500), nullable=False)
     UploadedAt = Column(Date, nullable=True)
-
-class OtpRequest(Base):
-    """Ephemeral OTP challenges for customer (party) self-service login."""
-    __tablename__ = "OtpRequest"
-
-    Id = Column(Integer, primary_key=True, index=True)
-    Phone = Column(String(15), nullable=False, index=True)
-    OtpHash = Column(String(255), nullable=False)
-    ExpiresAt = Column(DateTime, nullable=False)
-    Attempts = Column(Integer, default=0)
-    Consumed = Column(Boolean, default=False)
-    CreatedAt = Column(DateTime, nullable=False)
 
 class InstallPeriod(str, enum.Enum):
     day = "day"

@@ -67,18 +67,24 @@ class PartyDocumentResponse(BaseModel):
 
 class PartyResponse(PartyBase):
     Id: int
+    HasPin: bool = False
     Documents: List[PartyDocumentResponse] = []
 
     class Config:
         from_attributes = True
 
 # Customer (Party) Self-Service Auth Schemas
-class RequestOtpPayload(BaseModel):
-    Phone: str
+# Staff sets/resets a party's login PIN from the party screen.
+class SetPartyPinPayload(BaseModel):
+    Pin: str
 
-class VerifyOtpPayload(BaseModel):
+class CustomerLoginPayload(BaseModel):
     Phone: str
-    Otp: str
+    Pin: str
+
+class ChangePinPayload(BaseModel):
+    OldPin: str
+    NewPin: str
 
 class CustomerAuthResponse(BaseModel):
     Token: str

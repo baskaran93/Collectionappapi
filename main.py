@@ -12,7 +12,6 @@ import models
 import schemas
 import crud
 import security
-import sms
 import storage as storage_service
 from database import engine, get_db, SessionLocal
 
@@ -26,6 +25,11 @@ def _normalize_phone(phone: str) -> str:
     if len(digits) == 12 and digits.startswith("91"):
         digits = digits[2:]
     return digits
+
+
+def _validate_pin(pin: str) -> None:
+    if not pin.isdigit() or not (4 <= len(pin) <= 6):
+        raise HTTPException(status_code=400, detail="PIN must be 4-6 digits.")
 
 
 def get_current_party_id(authorization: Optional[str] = Header(None)) -> int:
@@ -173,6 +177,14 @@ def delete_party(party_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Party not found")
     return {"ok": True}
 
+@app.put("/api/parties/{party_id}/pin", response_model=schemas.PartyResponse)
+def set_party_pin(party_id: int, payload: schemas.SetPartyPinPayload, db: Session = Depends(get_db)):
+    _validate_pin(payload.Pin)
+    db_party = crud.get_party(db, party_id=party_id)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    return crud.set_party_pin(db, party_id, payload.Pin)
+
 
 # --- Party Photo & Documents Routes ---
 @app.post("/api/parties/{party_id}/photo", response_model=schemas.PartyResponse)
@@ -243,35 +255,15 @@ def delete_party_document(party_id: int, document_id: int, db: Session = Depends
 
 
 # --- Customer (Party) Self-Service Auth Routes ---
-# Login for borrowers: mobile number + OTP (sent via SMS), scoped strictly to
-# their own PartyId via a signed token (see get_current_party_id above).
-@app.post("/api/customer-auth/request-otp")
-def request_otp(payload: schemas.RequestOtpPayload, db: Session = Depends(get_db)):
+# Login for borrowers: mobile number + a PIN that staff set on the party
+# screen. Scoped strictly to their own PartyId via a signed token (see
+# get_current_party_id above).
+@app.post("/api/customer-auth/login", response_model=schemas.CustomerAuthResponse)
+def customer_login(payload: schemas.CustomerLoginPayload, db: Session = Depends(get_db)):
     phone = _normalize_phone(payload.Phone)
-    if len(phone) != 10:
-        raise HTTPException(status_code=400, detail="Enter a valid 10-digit mobile number.")
-    db_party = crud.get_party_by_phone(db, phone)
+    db_party, error = crud.authenticate_party(db, phone, payload.Pin.strip())
     if db_party is None:
-        raise HTTPException(status_code=404, detail="No account found for this mobile number.")
-    if crud.count_recent_otp_requests(db, phone) >= crud.OTP_REQUEST_MAX_PER_WINDOW:
-        raise HTTPException(status_code=429, detail="Too many OTP requests. Please try again in a few minutes.")
-    otp = crud.create_otp_request(db, phone)
-    try:
-        sms.send_otp_sms(phone, otp)
-    except sms.SmsError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    return {"ok": True, "message": "OTP sent."}
-
-@app.post("/api/customer-auth/verify-otp", response_model=schemas.CustomerAuthResponse)
-def verify_otp(payload: schemas.VerifyOtpPayload, db: Session = Depends(get_db)):
-    phone = _normalize_phone(payload.Phone)
-    try:
-        crud.verify_otp(db, phone, payload.Otp.strip())
-    except crud.OtpError as e:
-        raise HTTPException(status_code=400, detail=e.message)
-    db_party = crud.get_party_by_phone(db, phone)
-    if db_party is None:
-        raise HTTPException(status_code=404, detail="No account found for this mobile number.")
+        raise HTTPException(status_code=400, detail=error)
     try:
         token = security.create_customer_token(db_party.Id)
     except security.AuthError as e:
@@ -290,6 +282,16 @@ def customer_me(party_id: int = Depends(get_current_party_id), db: Session = Dep
     if db_party is None:
         raise HTTPException(status_code=404, detail="Party not found")
     return db_party
+
+@app.post("/api/customer/change-pin")
+def customer_change_pin(
+    payload: schemas.ChangePinPayload, party_id: int = Depends(get_current_party_id), db: Session = Depends(get_db)
+):
+    _validate_pin(payload.NewPin)
+    ok = crud.change_party_pin(db, party_id, payload.OldPin.strip(), payload.NewPin.strip())
+    if not ok:
+        raise HTTPException(status_code=400, detail="Current PIN is incorrect.")
+    return {"ok": True}
 
 @app.get("/api/customer/loans", response_model=List[schemas.LoanListItem])
 def customer_loans(party_id: int = Depends(get_current_party_id), db: Session = Depends(get_db)):

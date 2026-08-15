@@ -2,7 +2,6 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 import models
 import schemas
-import secrets
 from typing import List
 from decimal import Decimal
 from datetime import date, datetime, timedelta
@@ -11,13 +10,6 @@ from security import hash_password, verify_password
 
 class HasDependentRecordsError(Exception):
     """Raised when a delete is blocked because dependent rows still reference it."""
-    def __init__(self, message: str):
-        self.message = message
-        super().__init__(message)
-
-
-class OtpError(Exception):
-    """Raised when an OTP request/verify attempt is rejected."""
     def __init__(self, message: str):
         self.message = message
         super().__init__(message)
@@ -155,53 +147,49 @@ def delete_party(db: Session, party_id: int):
         db.commit()
     return db_party
 
-# Customer (Party) OTP Login
-OTP_TTL_MINUTES = 5
-OTP_MAX_ATTEMPTS = 5
-OTP_REQUEST_WINDOW_MINUTES = 10
-OTP_REQUEST_MAX_PER_WINDOW = 3
+# Customer (Party) PIN Login
+# Staff sets/resets a party's PIN from the party screen; the party then logs
+# in themselves with phone + PIN. Failed attempts are rate-limited per party.
+PIN_MAX_ATTEMPTS = 5
+PIN_LOCKOUT_MINUTES = 15
 
-def count_recent_otp_requests(db: Session, phone: str) -> int:
-    since = datetime.utcnow() - timedelta(minutes=OTP_REQUEST_WINDOW_MINUTES)
-    return (
-        db.query(models.OtpRequest)
-        .filter(models.OtpRequest.Phone == phone, models.OtpRequest.CreatedAt >= since)
-        .count()
-    )
-
-def create_otp_request(db: Session, phone: str) -> str:
-    otp = f"{secrets.randbelow(1_000_000):06d}"
-    db_otp = models.OtpRequest(
-        Phone=phone,
-        OtpHash=hash_password(otp),
-        ExpiresAt=datetime.utcnow() + timedelta(minutes=OTP_TTL_MINUTES),
-        Attempts=0,
-        Consumed=False,
-        CreatedAt=datetime.utcnow(),
-    )
-    db.add(db_otp)
-    db.commit()
-    return otp
-
-def verify_otp(db: Session, phone: str, otp: str) -> None:
-    db_otp = (
-        db.query(models.OtpRequest)
-        .filter(models.OtpRequest.Phone == phone, models.OtpRequest.Consumed.is_(False))
-        .order_by(models.OtpRequest.Id.desc())
-        .first()
-    )
-    if db_otp is None:
-        raise OtpError("No OTP was requested for this number.")
-    if db_otp.ExpiresAt < datetime.utcnow():
-        raise OtpError("OTP has expired. Please request a new one.")
-    if db_otp.Attempts >= OTP_MAX_ATTEMPTS:
-        raise OtpError("Too many incorrect attempts. Please request a new OTP.")
-    db_otp.Attempts += 1
-    if not verify_password(otp, db_otp.OtpHash):
+def set_party_pin(db: Session, party_id: int, pin: str):
+    db_party = get_party(db, party_id)
+    if db_party:
+        db_party.PinHash = hash_password(pin)
+        db_party.PinFailedAttempts = 0
+        db_party.PinLockedUntil = None
         db.commit()
-        raise OtpError("Incorrect OTP.")
-    db_otp.Consumed = True
+        db.refresh(db_party)
+    return db_party
+
+def authenticate_party(db: Session, phone: str, pin: str):
+    """Returns (party, error_message). party is None when auth fails."""
+    db_party = get_party_by_phone(db, phone)
+    if db_party is None or not db_party.PinHash:
+        return None, "No account found for this mobile number, or a PIN hasn't been set yet. Contact your loan officer."
+    if db_party.PinLockedUntil and db_party.PinLockedUntil > datetime.utcnow():
+        return None, "Too many incorrect attempts. Please try again later."
+    if verify_password(pin, db_party.PinHash):
+        db_party.PinFailedAttempts = 0
+        db_party.PinLockedUntil = None
+        db.commit()
+        return db_party, None
+    db_party.PinFailedAttempts = (db_party.PinFailedAttempts or 0) + 1
+    if db_party.PinFailedAttempts >= PIN_MAX_ATTEMPTS:
+        db_party.PinLockedUntil = datetime.utcnow() + timedelta(minutes=PIN_LOCKOUT_MINUTES)
     db.commit()
+    return None, "Invalid mobile number or PIN."
+
+def change_party_pin(db: Session, party_id: int, old_pin: str, new_pin: str) -> bool:
+    db_party = get_party(db, party_id)
+    if db_party is None or not db_party.PinHash:
+        return False
+    if not verify_password(old_pin, db_party.PinHash):
+        return False
+    db_party.PinHash = hash_password(new_pin)
+    db.commit()
+    return True
 
 # Loan Type Management
 def get_loan_types(db: Session):
