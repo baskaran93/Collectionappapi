@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Header
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -11,12 +11,31 @@ import uuid
 import models
 import schemas
 import crud
+import security
+import sms
 import storage as storage_service
 from database import engine, get_db, SessionLocal
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 ALLOWED_DOCUMENT_TYPES = ALLOWED_IMAGE_TYPES | {"application/pdf"}
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10MB
+
+
+def _normalize_phone(phone: str) -> str:
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    return digits
+
+
+def get_current_party_id(authorization: Optional[str] = Header(None)) -> int:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Not authenticated.")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        return security.decode_customer_token(token)
+    except security.AuthError as e:
+        raise HTTPException(status_code=401, detail=str(e))
 
 
 def _init_db():
@@ -221,6 +240,69 @@ def delete_party_document(party_id: int, document_id: int, db: Session = Depends
         pass
     crud.delete_party_document(db, document_id)
     return {"ok": True}
+
+
+# --- Customer (Party) Self-Service Auth Routes ---
+# Login for borrowers: mobile number + OTP (sent via SMS), scoped strictly to
+# their own PartyId via a signed token (see get_current_party_id above).
+@app.post("/api/customer-auth/request-otp")
+def request_otp(payload: schemas.RequestOtpPayload, db: Session = Depends(get_db)):
+    phone = _normalize_phone(payload.Phone)
+    if len(phone) != 10:
+        raise HTTPException(status_code=400, detail="Enter a valid 10-digit mobile number.")
+    db_party = crud.get_party_by_phone(db, phone)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="No account found for this mobile number.")
+    if crud.count_recent_otp_requests(db, phone) >= crud.OTP_REQUEST_MAX_PER_WINDOW:
+        raise HTTPException(status_code=429, detail="Too many OTP requests. Please try again in a few minutes.")
+    otp = crud.create_otp_request(db, phone)
+    try:
+        sms.send_otp_sms(phone, otp)
+    except sms.SmsError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"ok": True, "message": "OTP sent."}
+
+@app.post("/api/customer-auth/verify-otp", response_model=schemas.CustomerAuthResponse)
+def verify_otp(payload: schemas.VerifyOtpPayload, db: Session = Depends(get_db)):
+    phone = _normalize_phone(payload.Phone)
+    try:
+        crud.verify_otp(db, phone, payload.Otp.strip())
+    except crud.OtpError as e:
+        raise HTTPException(status_code=400, detail=e.message)
+    db_party = crud.get_party_by_phone(db, phone)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="No account found for this mobile number.")
+    try:
+        token = security.create_customer_token(db_party.Id)
+    except security.AuthError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    return schemas.CustomerAuthResponse(
+        Token=token, PartyId=db_party.Id, PartyName=db_party.PartyName, Phone=db_party.Phone
+    )
+
+
+# --- Customer Self-Service Data Routes ---
+# All scoped to the calling party via the bearer token; no party_id is ever
+# taken from the client for these routes.
+@app.get("/api/customer/me", response_model=schemas.PartyResponse)
+def customer_me(party_id: int = Depends(get_current_party_id), db: Session = Depends(get_db)):
+    db_party = crud.get_party(db, party_id=party_id)
+    if db_party is None:
+        raise HTTPException(status_code=404, detail="Party not found")
+    return db_party
+
+@app.get("/api/customer/loans", response_model=List[schemas.LoanListItem])
+def customer_loans(party_id: int = Depends(get_current_party_id), db: Session = Depends(get_db)):
+    return crud.get_loans(db, party_id=party_id)
+
+@app.get("/api/customer/loans/{loan_id}/collections", response_model=List[schemas.CollectionListItem])
+def customer_loan_collections(
+    loan_id: int, party_id: int = Depends(get_current_party_id), db: Session = Depends(get_db)
+):
+    db_loan = crud.get_loan(db, loan_id=loan_id)
+    if db_loan is None or db_loan.PartyId != party_id:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    return crud.get_collections(db, party_id=party_id, loan_id=loan_id, limit=1000)
 
 
 # --- Loan Type Routes ---

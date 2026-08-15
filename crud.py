@@ -1,14 +1,23 @@
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 import models
 import schemas
+import secrets
 from typing import List
 from decimal import Decimal
-from datetime import date
+from datetime import date, datetime, timedelta
 from security import hash_password, verify_password
 
 
 class HasDependentRecordsError(Exception):
     """Raised when a delete is blocked because dependent rows still reference it."""
+    def __init__(self, message: str):
+        self.message = message
+        super().__init__(message)
+
+
+class OtpError(Exception):
+    """Raised when an OTP request/verify attempt is rejected."""
     def __init__(self, message: str):
         self.message = message
         super().__init__(message)
@@ -68,6 +77,14 @@ def get_parties(db: Session, skip: int = 0, limit: int = 100) -> List[models.Par
 
 def get_party(db: Session, party_id: int):
     return db.query(models.PartyDetails).filter(models.PartyDetails.Id == party_id).first()
+
+def get_party_by_phone(db: Session, phone: str):
+    # Party.Phone is free-typed (may include spaces/+91/etc), so compare on digits only.
+    return (
+        db.query(models.PartyDetails)
+        .filter(func.regexp_replace(models.PartyDetails.Phone, '[^0-9]', '', 'g') == phone)
+        .first()
+    )
 
 def create_party(db: Session, party: schemas.PartyCreate):
     db_party = models.PartyDetails(**party.model_dump())
@@ -137,6 +154,54 @@ def delete_party(db: Session, party_id: int):
         db.delete(db_party)
         db.commit()
     return db_party
+
+# Customer (Party) OTP Login
+OTP_TTL_MINUTES = 5
+OTP_MAX_ATTEMPTS = 5
+OTP_REQUEST_WINDOW_MINUTES = 10
+OTP_REQUEST_MAX_PER_WINDOW = 3
+
+def count_recent_otp_requests(db: Session, phone: str) -> int:
+    since = datetime.utcnow() - timedelta(minutes=OTP_REQUEST_WINDOW_MINUTES)
+    return (
+        db.query(models.OtpRequest)
+        .filter(models.OtpRequest.Phone == phone, models.OtpRequest.CreatedAt >= since)
+        .count()
+    )
+
+def create_otp_request(db: Session, phone: str) -> str:
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    db_otp = models.OtpRequest(
+        Phone=phone,
+        OtpHash=hash_password(otp),
+        ExpiresAt=datetime.utcnow() + timedelta(minutes=OTP_TTL_MINUTES),
+        Attempts=0,
+        Consumed=False,
+        CreatedAt=datetime.utcnow(),
+    )
+    db.add(db_otp)
+    db.commit()
+    return otp
+
+def verify_otp(db: Session, phone: str, otp: str) -> None:
+    db_otp = (
+        db.query(models.OtpRequest)
+        .filter(models.OtpRequest.Phone == phone, models.OtpRequest.Consumed.is_(False))
+        .order_by(models.OtpRequest.Id.desc())
+        .first()
+    )
+    if db_otp is None:
+        raise OtpError("No OTP was requested for this number.")
+    if db_otp.ExpiresAt < datetime.utcnow():
+        raise OtpError("OTP has expired. Please request a new one.")
+    if db_otp.Attempts >= OTP_MAX_ATTEMPTS:
+        raise OtpError("Too many incorrect attempts. Please request a new OTP.")
+    db_otp.Attempts += 1
+    if not verify_password(otp, db_otp.OtpHash):
+        db.commit()
+        raise OtpError("Incorrect OTP.")
+    db_otp.Consumed = True
+    db.commit()
 
 # Loan Type Management
 def get_loan_types(db: Session):
@@ -284,12 +349,18 @@ def delete_loan(db: Session, loan_id: int):
     return db_loan
 
 # Collection Management
-def get_collections(db: Session, skip: int = 0, limit: int = 100):
-    collections = (
+def get_collections(db: Session, party_id: int = None, loan_id: int = None, skip: int = 0, limit: int = 100):
+    query = (
         db.query(models.CollectionDetails, models.PartyDetails.PartyName, models.LoanDetails.LoanAmount)
         .join(models.PartyDetails, models.CollectionDetails.PartyId == models.PartyDetails.Id)
         .join(models.LoanDetails, models.CollectionDetails.LoanId == models.LoanDetails.Id)
-        .order_by(models.CollectionDetails.Id.desc())
+    )
+    if party_id is not None:
+        query = query.filter(models.CollectionDetails.PartyId == party_id)
+    if loan_id is not None:
+        query = query.filter(models.CollectionDetails.LoanId == loan_id)
+    collections = (
+        query.order_by(models.CollectionDetails.Id.desc())
         .offset(skip)
         .limit(limit)
         .all()

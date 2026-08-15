@@ -72,6 +72,20 @@ class PartyResponse(PartyBase):
     class Config:
         from_attributes = True
 
+# Customer (Party) Self-Service Auth Schemas
+class RequestOtpPayload(BaseModel):
+    Phone: str
+
+class VerifyOtpPayload(BaseModel):
+    Phone: str
+    Otp: str
+
+class CustomerAuthResponse(BaseModel):
+    Token: str
+    PartyId: int
+    PartyName: str
+    Phone: str
+
 # Loan Type Schemas
 class LoanTypeBase(BaseModel):
     TypeName: str

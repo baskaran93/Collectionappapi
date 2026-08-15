@@ -57,7 +57,13 @@ List endpoints (`GET /api/loans`, `GET /api/collections`) return enriched list s
 
 ### Auth
 
-`POST /api/auth/login` compares plain-text `Password` against `PasswordHash` in the DB — no hashing is implemented yet. There is no JWT or session; the frontend receives the user record directly.
+Two separate auth paths:
+- **Staff**: `POST /api/auth/login` checks `Username`/`Password` against `Login.PasswordHash` (PBKDF2-hashed via `security.py`, with a legacy plain-text fallback for pre-hashing rows). No token — the frontend just receives the user record.
+- **Customer (party) self-service**: `POST /api/customer-auth/request-otp` looks up a `PartyDetails` row by phone, generates a 6-digit OTP (hashed at rest in `OtpRequest`, 5-min expiry, rate-limited), and sends it via `sms.py` (Fast2SMS, needs `FAST2SMS_API_KEY`). `POST /api/customer-auth/verify-otp` checks it and issues a signed JWT (`security.create_customer_token`, needs `JWT_SECRET`) scoped to that `PartyId`. All `GET /api/customer/*` routes require that bearer token via the `get_current_party_id` dependency and only ever query data for the token's own `PartyId` — the party can never request another party's data by ID.
+
+### File storage
+
+`storage.py` uploads party profile photos/documents to Supabase Storage (needs `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` / `SUPABASE_STORAGE_BUCKET`) via `/api/parties/{id}/photo` and `/api/parties/{id}/documents`.
 
 ### CORS
 
